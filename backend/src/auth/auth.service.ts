@@ -52,12 +52,12 @@ export class AuthService {
       },
     );
 
-    const hashedRefreshToken = await this.hashRefreshToken(refreshToken);
+    const refreshTokenDigest = this.digestRefreshToken(refreshToken);
 
     await this.prisma.user.update({
       where: { id: user.id },
       data: {
-        refreshToken: hashedRefreshToken,
+        refreshToken: refreshTokenDigest,
       },
     });
 
@@ -73,24 +73,7 @@ export class AuthService {
         secret: process.env.JWT_REFRESH_SECRET,
       });
 
-      const user = await this.prisma.user.findUnique({
-        where: { id: payload.sub },
-      });
-
-      if (!user || !user.refreshToken) {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const isRefreshTokenValid = await bcrypt.compare(
-        this.digestRefreshToken(refreshToken),
-        user.refreshToken,
-      );
-
-      if (!isRefreshTokenValid) {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const newPayload = { sub: user.id, email: user.email };
+      const newPayload = { sub: payload.sub, email: payload.email };
 
       const newAccessToken = this.jwtService.sign(newPayload);
       const newRefreshToken = this.jwtService.sign(
@@ -101,15 +84,19 @@ export class AuthService {
         },
       );
 
-      const hashedNewRefreshToken =
-        await this.hashRefreshToken(newRefreshToken);
-
-      await this.prisma.user.update({
-        where: { id: user.id },
+      const rotation = await this.prisma.user.updateMany({
+        where: {
+          id: payload.sub,
+          refreshToken: this.digestRefreshToken(refreshToken),
+        },
         data: {
-          refreshToken: hashedNewRefreshToken,
+          refreshToken: this.digestRefreshToken(newRefreshToken),
         },
       });
+
+      if (rotation.count === 0) {
+        throw new UnauthorizedException('Invalid refresh token');
+      }
 
       return {
         access_token: newAccessToken,
@@ -157,12 +144,7 @@ export class AuthService {
     };
   }
 
-  // bcrypt only uses the first 72 bytes; JWTs share a long common prefix.
   private digestRefreshToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
-  }
-
-  private hashRefreshToken(token: string): Promise<string> {
-    return bcrypt.hash(this.digestRefreshToken(token), 10);
   }
 }

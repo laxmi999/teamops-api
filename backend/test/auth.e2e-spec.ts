@@ -135,6 +135,25 @@ describe('Auth (e2e)', () => {
       .expect(401);
   });
 
+  it('allows exactly one winner when one refresh token is replayed concurrently', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email, password })
+      .expect(200);
+
+    const { refresh_token: refreshToken } = login.body as {
+      refresh_token: string;
+    };
+
+    const attempts = await Promise.all([
+      request(app.getHttpServer()).post('/auth/refresh').send({ refreshToken }),
+      request(app.getHttpServer()).post('/auth/refresh').send({ refreshToken }),
+    ]);
+
+    const statuses = attempts.map((res) => res.status).sort();
+    expect(statuses).toEqual([200, 401]);
+  });
+
   it('returns 401 for an invalid refresh token', async () => {
     await request(app.getHttpServer())
       .post('/auth/refresh')
